@@ -1,0 +1,33 @@
+给 API 网关写一个限流中间件，技术栈用 Go + net/http 标准库。生产用 Gin 也行，但核心限流逻辑用 stdlib 的 net/http + sync 写，方便嵌入到任何项目里。
+
+限流算法要支持三种：
+- 令牌桶（token bucket）：固定速率补充令牌，请求消耗令牌，没令牌就拒绝
+- 漏桶（leaky bucket）：请求进队列，固定速率出队
+- 滑动窗口（sliding window）：用环形数组记录最近 N 秒的请求数，超过阈值拒绝
+
+三种算法都要实现，并且可以同时跑（不同接口用不同算法）。
+
+限流粒度：
+- 全局：所有请求共享一个计数器
+- 按 IP：每个 IP 独立计数
+- 按用户（从 Header 或者 JWT 拿 user_id）
+- 按接口路径：每个 path 模板独立计数
+- 组合：比如"按用户 + 按接口"两层都查
+
+可配置：限流阈值（每秒多少请求）、桶容量、补充速率、超时时间、超过限流后返回的 HTTP 状态码（默认 429）、自定义响应体。
+
+白名单和黑名单：白名单 IP 永不触发限流，黑名单 IP 直接拒绝。名单从配置文件读（YAML 或者 JSON）。
+
+配置热更新：运行时通过 HTTP API 改某个接口的限流配置，不用重启服务。改完立即生效。
+
+统计和监控：每个限流器暴露当前剩余令牌数、最近 1 分钟的请求数、被限流的请求数、限流率。被限流的请求要写日志（哪个 key、哪个接口、什么时候）。定期把统计数据通过 /metrics 端点暴露（Prometheus 格式）。
+
+并发安全：限流器是高频读写的，所有计数器都要选对锁。读多写少用 sync.RWMutex。令牌桶用 atomic 计数 + 后台 goroutine 补充。
+
+优雅退出：服务收到 SIGTERM 时先停止接收新请求，把进行中的请求处理完再退出。退出前把当前的统计数据 dump 到文件。
+
+代码组织：main.go（启动 + 路由）、internal/limiter/（三种算法实现）、internal/key/（key 提取：IP/user/path）、internal/config/（配置加载和热更新）、internal/stats/（统计）、internal/http/（中间件）、internal/logger/（日志）。
+
+依赖：spf13/viper（配置）、可选 prom client（metrics）。Go stdlib 为主。
+
+启动参数：--config（配置文件路径）、--port（默认 8080）、--log-level、--enable-metrics。

@@ -1,0 +1,124 @@
+server:
+  port: 8080
+  log_level: info
+  enable_metrics: true
+
+whitelist_ips:
+  - "127.0.0.1"
+  - "192.168.1.1"
+
+blacklist_ips:
+  - "10.0.0.1"
+  - "172.16.0.1"
+
+default_route:
+  algorithm: token_bucket
+  granularity: ip
+  rate: 10
+  bucket_size: 20
+  window_sec: 60
+  timeout_ms: 100
+  status_code: 429
+  response_body: '{"error":"rate limit exceeded"}'
+  user_source: header
+  user_header: "X-User-ID"
+  jwt_secret: ""
+  jwt_field: "user_id"
+
+routes:
+  "GET:/api/test/token":
+    path: "/api/test/token"
+    method: "GET"
+    algorithm: "token_bucket"
+    granularity: "ip"
+    rate: 5
+    bucket_size: 10
+    status_code: 429
+    response_body: '{"error":"token bucket rate limit exceeded"}'
+
+  "GET:/api/test/leaky":
+    path: "/api/test/leaky"
+    method: "GET"
+    algorithm: "leaky_bucket"
+    granularity: "ip"
+    rate: 3
+    bucket_size: 5
+    timeout_ms: 50
+    status_code: 429
+    response_body: '{"error":"leaky bucket rate limit exceeded"}'
+
+  "GET:/api/test/sliding":
+    path: "/api/test/sliding"
+    method: "GET"
+    algorithm: "sliding_window"
+    granularity: "ip"
+    rate: 2
+    window_sec: 10
+    status_code: 429
+    response_body: '{"error":"sliding window rate limit exceeded"}'
+
+  "GET:/api/config":
+    path: "/api/config"
+    method: "GET"
+    algorithm: "token_bucket"
+    granularity: "global"
+    rate: 60
+    bucket_size: 120
+    status_code: 429
+
+  "POST:/api/config/reload":
+    path: "/api/config/reload"
+    method: "POST"
+    algorithm: "token_bucket"
+    granularity: "global"
+    rate: 1
+    bucket_size: 5
+    status_code: 429
+
+  "PUT:/api/config/route":
+    path: "/api/config/route"
+    method: "PUT"
+    algorithm: "token_bucket"
+    granularity: "global"
+    rate: 10
+    bucket_size: 20
+    status_code: 429
+
+  "GET:/api/stats":
+    path: "/api/stats"
+    method: "GET"
+    algorithm: "token_bucket"
+    granularity: "global"
+    rate: 60
+    bucket_size: 120
+    status_code: 429
+
+  "GET:/metrics":
+    path: "/metrics"
+    method: "GET"
+    algorithm: "token_bucket"
+    granularity: "global"
+    rate: 120
+    bucket_size: 240
+    status_code: 429
+
+  "GET:/health":
+    path: "/health"
+    method: "GET"
+    algorithm: "token_bucket"
+    granularity: "global"
+    rate: 120
+    bucket_size: 240
+    status_code: 429
+
+  "GET:/api/user/*":
+    path: "/api/user/:id"
+    method: "GET"
+    algorithm: "token_bucket"
+    granularity: "user_path"
+    rate: 2
+    bucket_size: 5
+    user_source: "header"
+    user_header: "X-User-ID"
+    status_code: 429
+    response_body: '{"error":"user rate limit exceeded"}'

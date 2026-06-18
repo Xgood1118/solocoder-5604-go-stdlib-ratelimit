@@ -21,6 +21,9 @@ type bucketQueue struct {
 }
 
 func NewLeakyBucket(rate float64, capacity int64, timeoutMs int64) *LeakyBucket {
+	if rate <= 0 {
+		rate = 1
+	}
 	if capacity <= 0 {
 		capacity = int64(rate * 2)
 	}

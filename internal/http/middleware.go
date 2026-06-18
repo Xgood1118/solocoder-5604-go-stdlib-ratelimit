@@ -29,18 +29,44 @@ func NewMiddleware(cfg *config.Config, keyExt *key.Extractor, limiterFactory *li
 	}
 }
 
+type responseWriter struct {
+	http.ResponseWriter
+	statusCode  int
+	written     bool
+}
+
+func (rw *responseWriter) WriteHeader(code int) {
+	if rw.written {
+		return
+	}
+	rw.statusCode = code
+	rw.written = true
+	rw.ResponseWriter.WriteHeader(code)
+}
+
+func (rw *responseWriter) Write(b []byte) (int, error) {
+	if !rw.written {
+		rw.WriteHeader(http.StatusOK)
+	}
+	return rw.ResponseWriter.Write(b)
+}
+
 func (m *Middleware) RateLimit(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rw := &responseWriter{ResponseWriter: w, statusCode: http.StatusOK}
+
 		ip := m.getClientIP(r)
 
 		if m.cfg.IsBlacklistIP(ip) {
 			logger.Warn("blocked by blacklist: ip=%s path=%s", ip, r.URL.Path)
-			http.Error(w, "forbidden", http.StatusForbidden)
+			rw.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			rw.WriteHeader(http.StatusForbidden)
+			rw.Write([]byte("forbidden"))
 			return
 		}
 
 		if m.cfg.IsWhitelistIP(ip) {
-			next.ServeHTTP(w, r)
+			next.ServeHTTP(rw, r)
 			return
 		}
 
@@ -57,9 +83,10 @@ func (m *Middleware) RateLimit(next http.Handler) http.Handler {
 			if !allowed {
 				m.stats.LogBlocked(k, r.URL.Path, r.Method)
 
-				w.Header().Set("X-RateLimit-Limit", m.getLimitHeader(route))
-				w.Header().Set("X-RateLimit-Remaining", "0")
-				w.Header().Set("Retry-After", "1")
+				rw.Header().Set("X-RateLimit-Limit", m.getLimitHeader(route))
+				rw.Header().Set("X-RateLimit-Remaining", "0")
+				rw.Header().Set("Retry-After", "1")
+				rw.Header().Set("Content-Type", "application/json")
 
 				statusCode := route.StatusCode
 				if statusCode <= 0 {
@@ -71,17 +98,20 @@ func (m *Middleware) RateLimit(next http.Handler) http.Handler {
 					responseBody = `{"error":"rate limit exceeded"}`
 				}
 
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(statusCode)
-				w.Write([]byte(responseBody))
+				rw.WriteHeader(statusCode)
+				_, err := rw.Write([]byte(responseBody))
+				if err != nil {
+					logger.Error("failed to write rate limit response: %v", err)
+				}
+				logger.Debug("rate limit applied: key=%s status=%d body=%s", k, statusCode, responseBody)
 				return
 			}
 
-			w.Header().Set("X-RateLimit-Limit", m.getLimitHeader(route))
-			w.Header().Set("X-RateLimit-Remaining", strconv.FormatInt(remaining, 10))
+			rw.Header().Set("X-RateLimit-Limit", m.getLimitHeader(route))
+			rw.Header().Set("X-RateLimit-Remaining", strconv.FormatInt(remaining, 10))
 		}
 
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(rw, r)
 	})
 }
 

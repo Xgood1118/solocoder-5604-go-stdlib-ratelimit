@@ -16,6 +16,9 @@ type TokenBucket struct {
 }
 
 func NewTokenBucket(rate float64, capacity int64) *TokenBucket {
+	if rate <= 0 {
+		rate = 1
+	}
 	if capacity <= 0 {
 		capacity = int64(rate * 2)
 	}
